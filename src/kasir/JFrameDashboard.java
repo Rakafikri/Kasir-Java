@@ -54,6 +54,7 @@ public class JFrameDashboard extends javax.swing.JFrame {
         btnBarang.addActionListener(this::btnBarangActionPerformed);
 
         btnLaporan.setText("Laporan");
+        btnLaporan.addActionListener(this::btnLaporanActionPerformed);
 
         btnLogout.setText("Logout");
         btnLogout.addActionListener(this::btnLogoutActionPerformed);
@@ -131,6 +132,11 @@ public class JFrameDashboard extends javax.swing.JFrame {
         JFrameBarang barang = new JFrameBarang();
         barang.setVisible(true);
     }//GEN-LAST:event_btnBarangActionPerformed
+
+    private void btnLaporanActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnLaporanActionPerformed
+    JFrameLaporan laporan = new JFrameLaporan();
+    laporan.setVisible(true);
+    }//GEN-LAST:event_btnLaporanActionPerformed
 
     /**
      * @param args the command line arguments
