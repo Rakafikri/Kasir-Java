@@ -13,6 +13,19 @@ import java.util.Date;
 import javax.swing.JOptionPane;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.event.DocumentListener;
+import com.github.sarxos.webcam.Webcam;
+import com.github.sarxos.webcam.WebcamPanel;
+import com.github.sarxos.webcam.WebcamResolution;
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.MultiFormatReader;
+import com.google.zxing.Result;
+import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
+import com.google.zxing.common.HybridBinarizer;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.util.List;
 
 /**
  *
@@ -24,6 +37,8 @@ import javax.swing.event.DocumentListener;
         private DefaultTableModel modelKeranjang;
         private String currentSuggestion = "";
         private int nomorTransaksi = 1;
+        private Webcam activeWebcam = null;
+        private boolean isScanning = false;
 
         public JFrameTransaksi() {
         initComponents();
@@ -64,6 +79,7 @@ import javax.swing.event.DocumentListener;
                 }
             }
         });
+        loadKameraList();
     }
     
     // Inisialisasi tabel keranjang
@@ -285,6 +301,154 @@ import javax.swing.event.DocumentListener;
         txtNamaBarang.setText("");
         txtBarcode.requestFocus();
     }
+
+    // Load daftar webcam ke ComboBox
+    private void loadKameraList() {
+        cmbKamera.removeAllItems();
+        cmbKamera.addItem("-- Pilih Kamera --");
+
+        List<Webcam> webcams = Webcam.getWebcams();
+        for (Webcam wc : webcams) {
+            cmbKamera.addItem(wc.getName());
+        }
+
+        // Auto-select kamera pertama jika ada
+        if (webcams.size() > 0) {
+            cmbKamera.setSelectedIndex(1);
+        }
+    }
+
+    // Helper: Decode barcode dari BufferedImage pakai ZXing
+    private Result decodeBarcode(BufferedImage image) {
+        try {
+            BinaryBitmap bitmap = new BinaryBitmap(
+                new HybridBinarizer(new BufferedImageLuminanceSource(image))
+            );
+            return new MultiFormatReader().decode(bitmap);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // Start live camera preview di panel
+    private void startLivePreview() {
+        String selectedCamera = cmbKamera.getSelectedItem().toString();
+        if (selectedCamera.equals("-- Pilih Kamera --")) {
+            JOptionPane.showMessageDialog(this, "Pilih kamera dulu!", "Peringatan", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        Webcam selectedWebcam = null;
+        for (Webcam wc : Webcam.getWebcams()) {
+            if (wc.getName().equals(selectedCamera)) {
+                selectedWebcam = wc;
+                break;
+            }
+        }
+
+        if (selectedWebcam == null) {
+            JOptionPane.showMessageDialog(this, "Kamera tidak ditemukan!", "Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        try {
+            // Set resolution
+            selectedWebcam.setViewSize(new java.awt.Dimension(640, 480));
+            selectedWebcam.open();
+
+            // Buat panel preview
+            WebcamPanel panel = new WebcamPanel(selectedWebcam, new java.awt.Dimension(150, 150), true);
+            panel.setFPSDisplayed(true);
+            panel.setImageSizeDisplayed(false);
+            panel.setFillArea(true);
+            panel.setMirrored(false);
+
+            // Start panel!
+            panel.start();
+
+            // Clear panel terlebih dahulu
+            pnlCameraPreview.removeAll();
+
+            // Set layout dan tambahkan panel
+            pnlCameraPreview.setLayout(new BorderLayout());
+            pnlCameraPreview.add(panel, BorderLayout.CENTER);
+
+            // Refresh dan repaint dengan benar
+            pnlCameraPreview.revalidate();
+            pnlCameraPreview.repaint();
+
+            // Paksa update UI
+            pnlCameraPreview.updateUI();
+
+            activeWebcam = selectedWebcam;
+            isScanning = true;
+            startAutoScan();
+
+        } catch (Exception e) {
+            JOptionPane.showMessageDialog(this, "Error start preview: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            if (selectedWebcam != null && selectedWebcam.isOpen()) {
+                selectedWebcam.close();
+            }
+        }
+    }
+    
+    // Auto-scan barcode dari live preview
+    private void startAutoScan() {
+        new Thread(() -> {
+            String lastScannedBarcode = ""; 
+            long lastScanTime = 0;
+            final long COOLDOWN_MS = 2000;
+            while (isScanning && activeWebcam != null && activeWebcam.isOpen()) {
+                try {
+                    BufferedImage image = activeWebcam.getImage();
+                    if (image != null) {
+                        Result result = decodeBarcode(image);
+                        if (result != null) {
+                            String barcode = result.getText();
+                            long currentTime = System.currentTimeMillis();
+
+                            // Cek cooldown: jangan scan barcode yang sama dalam 2 detik
+                            if (barcode.equals(lastScannedBarcode) && (currentTime - lastScanTime) < COOLDOWN_MS) {
+                                // Masih dalam cooldown, skip
+                                Thread.sleep(500);
+                                continue;
+                            }
+
+                            // Update last scanned info
+                            lastScannedBarcode = barcode;
+                            lastScanTime = currentTime;
+
+                            // Update UI di Event Dispatch Thread
+                            javax.swing.SwingUtilities.invokeLater(() -> {
+                                txtBarcode.setText(barcode);
+                                JOptionPane.showMessageDialog(this, 
+                                    "Barcode terdeteksi: " + barcode, 
+                                    "Sukses", JOptionPane.INFORMATION_MESSAGE);
+                                // Auto-cari barang
+                                cariBarang();
+                            });
+                            // Cooldown 2 detik sebelum scan berikutnya
+                            Thread.sleep(COOLDOWN_MS);
+                        }
+                    }
+                    Thread.sleep(100); // Scan setiap 100ms
+                } catch (Exception e) {
+                    // Ignore error saat scanning
+                }
+            }
+        }).start();
+    }
+    
+    // Stop live preview
+    private void stopLivePreview() {
+        isScanning = false;
+        if (activeWebcam != null && activeWebcam.isOpen()) {
+            activeWebcam.close();
+        }
+        pnlCameraPreview.removeAll();
+        pnlCameraPreview.repaint();
+    }
+
     // Helper method: ambil nilai Qty dari tabel (handle Integer atau String)
     private int getQtyFromTable(int row) {
         Object value = modelKeranjang.getValueAt(row, 3); // Kolom Qty (index 3)
@@ -486,9 +650,11 @@ import javax.swing.event.DocumentListener;
         lblKembaliText = new javax.swing.JLabel();
         lblKembali = new javax.swing.JLabel();
         lblSaran = new javax.swing.JLabel();
+        cmbKamera = new javax.swing.JComboBox<>();
+        pnlCameraPreview = new javax.swing.JPanel();
+        btnStartPreview = new javax.swing.JButton();
 
         setDefaultCloseOperation(javax.swing.WindowConstants.EXIT_ON_CLOSE);
-        setPreferredSize(new java.awt.Dimension(950, 800));
 
         lblJudul.setText("TRANSAKSI PENJUALAN");
 
@@ -555,6 +721,22 @@ import javax.swing.event.DocumentListener;
 
         lblKembali.setText("Rp 0");
 
+        cmbKamera.setModel(new javax.swing.DefaultComboBoxModel<>(new String[] { "Item 1", "Item 2", "Item 3", "Item 4" }));
+
+        javax.swing.GroupLayout pnlCameraPreviewLayout = new javax.swing.GroupLayout(pnlCameraPreview);
+        pnlCameraPreview.setLayout(pnlCameraPreviewLayout);
+        pnlCameraPreviewLayout.setHorizontalGroup(
+            pnlCameraPreviewLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+            .addGap(0, 150, Short.MAX_VALUE)
+        );
+        pnlCameraPreviewLayout.setVerticalGroup(
+            pnlCameraPreviewLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+            .addGap(0, 150, Short.MAX_VALUE)
+        );
+
+        btnStartPreview.setText("Start Preview");
+        btnStartPreview.addActionListener(this::btnStartPreviewActionPerformed);
+
         javax.swing.GroupLayout layout = new javax.swing.GroupLayout(getContentPane());
         getContentPane().setLayout(layout);
         layout.setHorizontalGroup(
@@ -570,25 +752,28 @@ import javax.swing.event.DocumentListener;
                                 .addComponent(btnReset)
                                 .addGap(113, 113, 113)
                                 .addComponent(btnKembali))
+                            .addComponent(jScrollPane1, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
                             .addGroup(layout.createSequentialGroup()
                                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
                                     .addComponent(lblBarcode)
                                     .addComponent(lblNamaBarang))
                                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+                                    .addComponent(lblJudul)
                                     .addGroup(layout.createSequentialGroup()
-                                        .addGap(114, 114, 114)
-                                        .addComponent(lblJudul))
-                                    .addGroup(layout.createSequentialGroup()
-                                        .addGap(59, 59, 59)
-                                        .addComponent(txtBarcode, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
-                                        .addGap(31, 31, 31)
-                                        .addComponent(btnCari))
-                                    .addGroup(layout.createSequentialGroup()
-                                        .addGap(59, 59, 59)
-                                        .addComponent(txtNamaBarang, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                                        .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+                                            .addGroup(layout.createSequentialGroup()
+                                                .addComponent(txtBarcode, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                                                .addGap(31, 31, 31)
+                                                .addComponent(btnCari))
+                                            .addGroup(layout.createSequentialGroup()
+                                                .addComponent(txtNamaBarang, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                                                .addGap(18, 18, 18)
+                                                .addComponent(lblSaran)))
                                         .addGap(18, 18, 18)
-                                        .addComponent(lblSaran))))
-                            .addComponent(jScrollPane1, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)))
+                                        .addComponent(cmbKamera, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)))
+                                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED, 120, Short.MAX_VALUE)
+                                .addComponent(pnlCameraPreview, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                                .addGap(2, 2, 2))))
                     .addGroup(layout.createSequentialGroup()
                         .addGap(224, 224, 224)
                         .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
@@ -610,24 +795,36 @@ import javax.swing.event.DocumentListener;
                                         .addGap(18, 18, 18)
                                         .addComponent(lblKembali))))
                             .addComponent(txtUangDiterima, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE))))
-                .addContainerGap(291, Short.MAX_VALUE))
+                .addGap(98, 98, 98))
+            .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, layout.createSequentialGroup()
+                .addGap(0, 0, Short.MAX_VALUE)
+                .addComponent(btnStartPreview)
+                .addGap(145, 145, 145))
         );
         layout.setVerticalGroup(
             layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(layout.createSequentialGroup()
-                .addGap(40, 40, 40)
-                .addComponent(lblJudul)
-                .addGap(37, 37, 37)
-                .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
-                    .addComponent(lblBarcode)
-                    .addComponent(txtBarcode, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
-                    .addComponent(btnCari))
-                .addGap(37, 37, 37)
-                .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
-                    .addComponent(txtNamaBarang, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
-                    .addComponent(lblNamaBarang)
-                    .addComponent(lblSaran))
-                .addGap(18, 18, 18)
+                .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+                    .addGroup(layout.createSequentialGroup()
+                        .addGap(40, 40, 40)
+                        .addComponent(lblJudul)
+                        .addGap(37, 37, 37)
+                        .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
+                            .addComponent(lblBarcode)
+                            .addComponent(txtBarcode, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                            .addComponent(btnCari)
+                            .addComponent(cmbKamera, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE))
+                        .addGap(37, 37, 37)
+                        .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
+                            .addComponent(txtNamaBarang, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                            .addComponent(lblNamaBarang)
+                            .addComponent(lblSaran)))
+                    .addGroup(layout.createSequentialGroup()
+                        .addGap(11, 11, 11)
+                        .addComponent(btnStartPreview)
+                        .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                        .addComponent(pnlCameraPreview, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)))
+                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addComponent(jScrollPane1, javax.swing.GroupLayout.PREFERRED_SIZE, 300, javax.swing.GroupLayout.PREFERRED_SIZE)
                 .addGap(18, 18, 18)
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
@@ -647,7 +844,7 @@ import javax.swing.event.DocumentListener;
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
                     .addComponent(lblUangDiterimaText)
                     .addComponent(txtUangDiterima, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE))
-                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED, 28, Short.MAX_VALUE)
+                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED, 24, Short.MAX_VALUE)
                 .addGroup(layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
                     .addComponent(btnReset)
                     .addComponent(btnBayar)
@@ -725,6 +922,16 @@ import javax.swing.event.DocumentListener;
     hitungKembalian();
         }
     }//GEN-LAST:event_txtUangDiterimaKeyPressed
+
+    private void btnStartPreviewActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnStartPreviewActionPerformed
+        if (btnStartPreview.getText().equals("Start Camera")) {
+            startLivePreview();
+            btnStartPreview.setText("Stop Camera");
+        } else {
+            stopLivePreview();
+            btnStartPreview.setText("Start Camera");
+        }
+    }//GEN-LAST:event_btnStartPreviewActionPerformed
     private void tblKeranjangMouseClicked(java.awt.event.MouseEvent evt) {                                          
         hitungTotal();
     }          
@@ -758,6 +965,8 @@ import javax.swing.event.DocumentListener;
     private javax.swing.JButton btnCari;
     private javax.swing.JButton btnKembali;
     private javax.swing.JButton btnReset;
+    private javax.swing.JButton btnStartPreview;
+    private javax.swing.JComboBox<String> cmbKamera;
     private javax.swing.JScrollPane jScrollPane1;
     private javax.swing.JLabel lblBarcode;
     private javax.swing.JLabel lblDiskon;
@@ -772,6 +981,7 @@ import javax.swing.event.DocumentListener;
     private javax.swing.JLabel lblTotal;
     private javax.swing.JLabel lblTotalText;
     private javax.swing.JLabel lblUangDiterimaText;
+    private javax.swing.JPanel pnlCameraPreview;
     private javax.swing.JTable tblKeranjang;
     private javax.swing.JTextField txtBarcode;
     private javax.swing.JTextField txtNamaBarang;
