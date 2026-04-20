@@ -152,6 +152,7 @@ public class JFrameLogin extends javax.swing.JFrame {
            ResultSet rs = pstmt.executeQuery();
         
            if (rs.next()) {
+            int userId = rs.getInt("id_user");
             String namaLengkap = rs.getString("nama_lengkap");
             String role = rs.getString("role");
             
@@ -160,7 +161,7 @@ public class JFrameLogin extends javax.swing.JFrame {
                 "Login Berhasil", 
                 JOptionPane.INFORMATION_MESSAGE);
             
-            JFrameDashboard dashboard = new JFrameDashboard(namaLengkap, role);
+            JFrameDashboard dashboard = new JFrameDashboard(userId, namaLengkap, role);
             dashboard.setVisible(true);
             this.dispose();
             

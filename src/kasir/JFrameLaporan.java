@@ -13,6 +13,13 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import javax.swing.JOptionPane;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.JFileChooser;
+import javax.swing.filechooser.FileNameExtensionFilter;
+import java.io.FileOutputStream;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.apache.poi.xssf.usermodel.XSSFRow;
+import org.apache.poi.xssf.usermodel.XSSFCell;
 /**
  *
  * @author AXIOO
@@ -29,6 +36,7 @@ public class JFrameLaporan extends javax.swing.JFrame {
     public JFrameLaporan() {
         initComponents();
         initTable();
+        loadData();
     }
     // Inisialisasi tabel
     private void initTable() {
@@ -51,27 +59,48 @@ public class JFrameLaporan extends javax.swing.JFrame {
     private void loadData() {
         try {
             model.setRowCount(0);
-            
+
             SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
-            String dari = sdf.format(jDateChooser1.getDate());
-            String sampai = sdf.format(jDateChooser2.getDate());
-            
+            Date dateDari = jDateChooser1.getDate();
+            Date dateSampai = jDateChooser2.getDate();
+
             Connection conn = KoneksiDB.getKoneksi();
-            String sql = "SELECT t.*, COUNT(dt.id_detail) as jumlah_item, " +
-                        "u.username FROM transaksi t " +
-                        "LEFT JOIN detail_transaksi dt ON t.id_transaksi = dt.id_transaksi " +
-                        "LEFT JOIN user u ON t.id_user = u.id_user " +
-                        "WHERE DATE(t.tanggal_transaksi) BETWEEN ? AND ? " +
-                        "GROUP BY t.id_transaksi " +
-                        "ORDER BY t.tanggal_transaksi DESC";
-            
-            PreparedStatement pstmt = conn.prepareStatement(sql);
-            pstmt.setString(1, dari);
-            pstmt.setString(2, sampai);
+            String sql;
+            PreparedStatement pstmt;
+
+            // Cek apakah filter tanggal diisi
+            if (dateDari != null && dateSampai != null) {
+                // Ada filter tanggal
+                String dari = sdf.format(dateDari);
+                String sampai = sdf.format(dateSampai);
+
+                sql = "SELECT t.*, COUNT(dt.id_detail) as jumlah_item, " +
+                      "u.username FROM transaksi t " +
+                      "LEFT JOIN detail_transaksi dt ON t.id_transaksi = dt.id_transaksi " +
+                      "LEFT JOIN user u ON t.id_user = u.id_user " +
+                      "WHERE DATE(t.tanggal_transaksi) BETWEEN ? AND ? " +
+                      "GROUP BY t.id_transaksi " +
+                      "ORDER BY t.tanggal_transaksi DESC";
+
+                pstmt = conn.prepareStatement(sql);
+                pstmt.setString(1, dari);
+                pstmt.setString(2, sampai);
+            } else {
+                // Tidak ada filter - tampil SEMUA data
+                sql = "SELECT t.*, COUNT(dt.id_detail) as jumlah_item, " +
+                      "u.username FROM transaksi t " +
+                      "LEFT JOIN detail_transaksi dt ON t.id_transaksi = dt.id_transaksi " +
+                      "LEFT JOIN user u ON t.id_user = u.id_user " +
+                      "GROUP BY t.id_transaksi " +
+                      "ORDER BY t.tanggal_transaksi DESC";
+
+                pstmt = conn.prepareStatement(sql);
+            }
+
             ResultSet rs = pstmt.executeQuery();
-            
+
             int no = 1;
-            
+
             while (rs.next()) {
                 Object[] row = {
                     no++,
@@ -83,19 +112,23 @@ public class JFrameLaporan extends javax.swing.JFrame {
                 };
                 model.addRow(row);
             }
-            
+
             rs.close();
             pstmt.close();
             conn.close();
+
+            // Hitung total
             int totalPenjualan = 0;
             int totalTransaksi = model.getRowCount();
+
             for (int i = 0; i < model.getRowCount(); i++) {
-                String nilai = model.getValueAt(i, 4).toString(); // Kolom "Total Bayar"
+                String nilai = model.getValueAt(i, 4).toString();
                 totalPenjualan += Integer.parseInt(nilai.replace("Rp ", "").replace(",", ""));
             }
+
             lblTotal.setText("Rp " + String.format("%,d", totalPenjualan));
             lblTransaksi.setText(String.valueOf(totalTransaksi));
-            
+
         } catch (Exception e) {
             JOptionPane.showMessageDialog(this, "Error: " + e.getMessage());
         }
@@ -162,6 +195,7 @@ public class JFrameLaporan extends javax.swing.JFrame {
         lblTransaksi.setText("0");
 
         btnExport.setText("EXPORT EXCEL");
+        btnExport.addActionListener(this::btnExportActionPerformed);
 
         btnRefresh.setText("REFRESH");
         btnRefresh.addActionListener(this::btnRefreshActionPerformed);
@@ -248,10 +282,8 @@ public class JFrameLaporan extends javax.swing.JFrame {
 
     private void btnTampilkanActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTampilkanActionPerformed
         if (jDateChooser1.getDate() == null || jDateChooser2.getDate() == null) {
-        JOptionPane.showMessageDialog(this, "Pilih tanggal dari dan sampai!");
-        return;
-        }
         loadData();
+        }
     }//GEN-LAST:event_btnTampilkanActionPerformed
 
     private void btnKembaliActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnKembaliActionPerformed
@@ -265,6 +297,85 @@ public class JFrameLaporan extends javax.swing.JFrame {
         lblTotal.setText("Rp 0");
         lblTransaksi.setText("0");
     }//GEN-LAST:event_btnRefreshActionPerformed
+
+    // Export tabel ke Excel dengan pilih lokasi save
+    private void exportToExcel() {
+        if (model.getRowCount() == 0) {
+            JOptionPane.showMessageDialog(this, 
+                "Tidak ada data untuk diexport!", "Peringatan", 
+                JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        
+        // Buka dialog pilih lokasi save
+        JFileChooser fileChooser = new JFileChooser();
+        fileChooser.setDialogTitle("Simpan Laporan Excel");
+        fileChooser.setFileFilter(new FileNameExtensionFilter("Excel Files (*.xlsx)", "xlsx"));
+        fileChooser.setSelectedFile(new java.io.File("Laporan_Penjualan_" + 
+            new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date()) + ".xlsx"));
+        
+        int userSelection = fileChooser.showSaveDialog(this);
+        
+        if (userSelection == JFileChooser.APPROVE_OPTION) {
+            try {
+                String filePath = fileChooser.getSelectedFile().getAbsolutePath();
+                
+                // Pastikan ekstensi .xlsx
+                if (!filePath.toLowerCase().endsWith(".xlsx")) {
+                    filePath += ".xlsx";
+                }
+                
+                // Buat workbook Excel baru
+                XSSFWorkbook workbook = new XSSFWorkbook();
+                XSSFSheet sheet = workbook.createSheet("Laporan Penjualan");
+                
+                // Buat header (nama kolom)
+                XSSFRow headerRow = sheet.createRow(0);
+                for (int i = 0; i < model.getColumnCount(); i++) {
+                    XSSFCell cell = headerRow.createCell(i);
+                    cell.setCellValue(model.getColumnName(i));
+                }
+                
+                // Isi data dari tabel
+                for (int i = 0; i < model.getRowCount(); i++) {
+                    XSSFRow row = sheet.createRow(i + 1);  // +1 karena row 0 untuk header
+                    for (int j = 0; j < model.getColumnCount(); j++) {
+                        XSSFCell cell = row.createCell(j);
+                        Object value = model.getValueAt(i, j);
+                        if (value != null) {
+                            cell.setCellValue(value.toString());
+                        }
+                    }
+                }
+                
+                // Auto-size columns (opsional, agar rapi)
+                for (int i = 0; i < model.getColumnCount(); i++) {
+                    sheet.autoSizeColumn(i);
+                }
+                
+                // Simpan file
+                FileOutputStream fos = new FileOutputStream(filePath);
+                workbook.write(fos);
+                fos.close();
+                workbook.close();
+                
+                JOptionPane.showMessageDialog(this, 
+                    "Export berhasil!\nFile disimpan di:\n" + filePath, 
+                    "Sukses", JOptionPane.INFORMATION_MESSAGE);
+                
+            } catch (Exception e) {
+                JOptionPane.showMessageDialog(this, 
+                    "Error export: " + e.getMessage(), 
+                    "Error", JOptionPane.ERROR_MESSAGE);
+            }
+        }
+    }
+
+    private void btnExportActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnExportActionPerformed
+        // TODO add your handling code here:
+        exportToExcel();
+    }
+//GEN-LAST:event_btnExportActionPerformed
 
     /**
      * @param args the command line arguments

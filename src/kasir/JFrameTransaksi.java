@@ -39,11 +39,13 @@ import java.util.List;
         private int nomorTransaksi = 1;
         private Webcam activeWebcam = null;
         private boolean isScanning = false;
+        private int currentUserId = 1;
 
-        public JFrameTransaksi() {
+        public JFrameTransaksi(int userId) {
         initComponents();
         initKeranjang();
         txtBarcode.requestFocus();
+        this.currentUserId = userId;
         
         // Autocomplete listener
         txtNamaBarang.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
@@ -80,6 +82,9 @@ import java.util.List;
             }
         });
         loadKameraList();
+    }
+    public JFrameTransaksi() {
+        this(1);
     }
     
     // Inisialisasi tabel keranjang
@@ -513,7 +518,7 @@ import java.util.List;
                                  "VALUES (?, ?, ?, ?, ?, ?, ?)";
             PreparedStatement pstmtTransaksi = conn.prepareStatement(sqlTransaksi, Statement.RETURN_GENERATED_KEYS);
             pstmtTransaksi.setString(1, kodeTransaksi);
-            pstmtTransaksi.setInt(2, 1); // id_user
+            pstmtTransaksi.setInt(2, currentUserId);
             pstmtTransaksi.setInt(3, total);
             pstmtTransaksi.setInt(4, 0);
             pstmtTransaksi.setInt(5, total);

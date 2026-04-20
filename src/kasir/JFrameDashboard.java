@@ -12,15 +12,18 @@ import javax.swing.JOptionPane;
 public class JFrameDashboard extends javax.swing.JFrame {
     
     private static final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(JFrameDashboard.class.getName());
+    private int currentUserID = 1;
 
     /**
      * Creates new form JFrameDashboard
      */
     public JFrameDashboard() {
+        this(1, "admin", "admin");
         initComponents();
     }
-    public JFrameDashboard(String namaLengkap, String role) {
+    public JFrameDashboard(int userId, String namaLengkap, String role) {
         initComponents();
+        this.currentUserID = userId;
         lblSelamatDatang.setText("Selamat Datang, " + namaLengkap);
         lblRole.setText("Role: " + role);
     }
@@ -107,7 +110,7 @@ public class JFrameDashboard extends javax.swing.JFrame {
     }// </editor-fold>//GEN-END:initComponents
 
     private void btnTransaksiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTransaksiActionPerformed
-        JFrameTransaksi transaksi = new JFrameTransaksi();
+        JFrameTransaksi transaksi = new JFrameTransaksi(currentUserID);
         transaksi.setVisible(true);
     }//GEN-LAST:event_btnTransaksiActionPerformed
 
